@@ -33,6 +33,13 @@ REASON_DEDUPE = os.getenv("NW_REASON_DEDUPE", "1") != "0"
 # Answers must leave well inside the grader's 8 s limit.
 REQUEST_BUDGET_S = 7.2
 
+# Extra wait before giving up a missing seq, on top of config.gap_timeout_ms. A wave's
+# events leave the grader at most 100 ms apart, and a late copy of a really dropped event
+# comes at least 4 s after its slot was given up (PS 6.2). So waiting up to 4 s can never
+# change a correct answer, while it absorbs network/proxy jitter that would otherwise
+# make us give up an event that was merely slow to arrive.
+GAP_GRACE_S = max(0.0, min(2.0, float(os.getenv("NW_GAP_GRACE_MS", "1500")) / 1000.0))
+
 
 def ack() -> tuple[int, dict]:
     return 200, dict(ACK, reason_codes=["NONE"], matched_rules=[], actions=[])
@@ -64,7 +71,7 @@ class Session:
         self.sid = sid
         self.created = time.monotonic()
         self.lock = asyncio.Lock()
-        self.gap_s = max(0, int(cfg.get("gap_timeout_ms", 1500))) / 1000.0
+        self.gap_s = max(0, int(cfg.get("gap_timeout_ms", 1500))) / 1000.0 + GAP_GRACE_S
         self.hold_cap = int(cfg.get("hold_capacity_per_hour", 0))
         self.balances: dict[str, int] = {}
         self.owner: dict[str, str] = {}

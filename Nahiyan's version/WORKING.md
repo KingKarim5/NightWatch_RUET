@@ -21,7 +21,7 @@ a self-contained project; paths below are relative to that folder. Shafin's Fast
 | Load | 6 concurrent nights × 30-request rush: no errors. Higher local loads are limited by the Windows test machine, not the engine (0 timeouts, 0 exceptions in logs) |
 | LLM fallback | Built, unit-tested with a stub, **not tested live** (no API key on the dev machine). Waits at most `NW_LLM_WAIT` (2.5 s) and never changes a ruleset mid-night |
 | GitHub repo | Pushed to `main` as one commit on top of Shafin's history: his version unchanged at the root, this one in `Nahiyan's version/` |
-| Deployment | **Not deployed**. Team host: Railway, with **Root Directory = `Nahiyan's version`** (steps in README → Deploy) |
+| Deployment | **Live** at https://nightwatchruet-production.up.railway.app (Railway, Root Directory = `Nahiyan's version`). Night 0 replay against it: 40/40 |
 | Explanation video | Not recorded |
 | Participant Guidelines PDF | **Not in `problem_set/`**: conduct and submission-form rules are unverified. Add it and re-check §3 |
 
@@ -74,6 +74,7 @@ Audited against both PDFs, section by section. "Test" names the test that proves
 | Several rules match: which decision? | Strictest (DECLINE > HOLD > APPROVE) | **Confirmed by the organisers** (10 Dec) | `NW_COMBINE=first` |
 | reason_codes with several matches | Reasons **only of the matched rules whose decision won** (organisers' clarification, 10 Dec), in evaluation order, NONE dropped, de-duplicated; `["NONE"]` if empty | Clarification; "Order matters", "`["NONE"]` when nothing to report". Dropping NONE and repeats is still our reading | `NW_REASON_DEDUPE=0` |
 | Facts after a stop rule | Facts of **every** enabled rule are reported | "every feature … that an enabled rule of the live ruleset reads" | — |
+| Give-up time for a missing seq | `gap_timeout_ms` + 1.5 s grace (`NW_GAP_GRACE_MS`, capped at 2 s) | Wave stagger ≤ 100 ms and late copies come ≥ 4 s after give-up (PS §6.2), so any wait under 4 s gives the same answers; the grace absorbs network jitter (seen live: requests from one burst reaching Railway > 1.5 s apart) | `NW_GAP_GRACE_MS=0` |
 | Several holes in one burst | All waiting counts from the first event behind the hole; holes are given up together | Keeps every request within one gap timeout; the spec's stagger ≤ 100 ms makes this safe | — |
 | Duplicate payload comparison | Whole body except `received_at` | **Confirmed by the organisers** (10 Dec): same session_id, seq and payload, received_at may differ | — |
 | `received_at` earlier than `ts` | 400 INVALID_FIELD | "Never earlier than ts", so a valid event never has it | — |
@@ -198,6 +199,11 @@ New tests: `tests/test_parser_blind.py` (129), `tests/test_spec_corners.py` (57:
 **Done:** `engine.py`: reason_codes now come only from matched rules whose decision is the winning one. The other two clarifications already matched our behaviour. Tests updated plus one new test (266 pass); Night 0 40/40. Audited Shafin's push: his 514 tests pass, Night 0 40/40. Differential fuzz: 3 of 5,454 deliveries differ, all from the reason rule. Blind wordings: his parser reads 112/129. Details in §5c. Rebased this folder's local commits on top of his push (no overlapping files).
 **Found:** the root version breaks the reason_codes clarification, and its parser is the copy from before entry #7. Its README tells Railway to deploy the root version, which contradicts the earlier plan (Root Directory `Nahiyan's version`).
 **Left:** the team picks which version is deployed; push; deploy; replay against the live URL; restart; video; form before 10 PM.
+
+### #9: deploy and live check (10 Dec 2026, ~9:20 PM)
+**Asked:** deploy this version on Railway and get the demo link.
+**Done:** pushed `2d2e844`; Railway Root Directory set to `Nahiyan's version`; live at https://nightwatchruet-production.up.railway.app. `/` and `/compile` confirm this version. Night 0 replay against it: 40/40. Load test from the dev PC over the internet showed two in-order events of one burst reaching the server > 1.5 s after the rest (TLS and congestion from the PC), so they were given up (STALE). Added a 1.5 s grace before giving up a missing seq (`engine.GAP_GRACE_S`); 266 tests pass, Night 0 40/40.
+**Left:** push the grace commit before 10 PM, wait for ACTIVE, replay again, restart, submit the form.
 
 ### Template for the next entry
 ```
