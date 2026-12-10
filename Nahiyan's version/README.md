@@ -59,7 +59,7 @@ export ANTHROPIC_API_KEY=...        # NW_LLM_MODEL (default claude-opus-5-5), NW
 ## Test
 
 ```bash
-pytest -q                                                    # 79 tests: parser paraphrases, cross-check wordings, engine scenarios
+pytest -q                                                    # 265 tests: rule wordings, spec corner cases, engine scenarios
 python tools/replay.py problem_set/Night_Watch_Night_0.json  # graded replay, in-process (40/40)
 python tools/replay.py problem_set/Night_Watch_Night_0.json --url https://<your-service>
 python tools/loadtest.py --url https://<your-service> --nights 6

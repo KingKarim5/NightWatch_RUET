@@ -49,3 +49,33 @@ def test_validate_and_extract():
                               "then": {"decision": "HOLD", "reason": "NONE"}, "stop": False}) is None
     assert validate_compiled({"when": {"fact": "x", "op": "in", "value": 1},
                               "then": {"decision": "HOLD", "reason": "NONE"}, "stop": False}) is None
+
+
+def test_late_llm_answer_never_changes_a_sealed_ruleset(monkeypatch):
+    """A ruleset is sealed when first read: a slow LLM answer goes to the cache only."""
+    gate = {}
+
+    async def slow(text):
+        await gate["ev"].wait()
+        return {"when": {"fact": "event.amount", "op": "gte", "value": 1},
+                "then": {"decision": "HOLD", "reason": "NONE", "freeze": False}, "stop": False}
+
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+    monkeypatch.setattr(llm, "llm_compile", slow)
+    monkeypatch.setattr(compiler, "LLM_WAIT_S", 0.05)
+    compiler.CACHE.clear()
+
+    async def go():
+        gate["ev"] = asyncio.Event()
+        job = compiler.RulesetJob({"version": "S", "default": {"decision": "APPROVE", "reason": "NONE"},
+                                   "rules": [{"id": "H", "priority": 1, "enabled": True, "text": HARD}]})
+        t0 = asyncio.get_running_loop().time()
+        await job.ready(7)                        # bounded by LLM_WAIT_S, not by the request budget
+        assert asyncio.get_running_loop().time() - t0 < 1
+        before = dict(job.rules[0])
+        gate["ev"].set()
+        await asyncio.sleep(0.05)
+        assert job.rules[0]["when"] == before["when"]     # same meaning for the rest of the night
+        assert HARD in compiler.CACHE                     # but the next night gets the answer
+    asyncio.run(go())
+    compiler.CACHE.clear()

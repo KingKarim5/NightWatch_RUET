@@ -45,12 +45,15 @@ class _State:
 TYPE_PATTERNS = [
     (r"mfs cash[- ]?outs?|mobile (?:money|financial services) cash[- ]?outs?|cash[- ]?outs?|cashouts?", "MFS_CASHOUT"),
     (r"card payments?|card transactions?|card purchases?|card charges?|card txns?", "CARD_TXN"),
-    (r"bill payments?|bill pays?|bills? paid", "BILL_PAY"),
+    (r"bill payments?|bill pays?|bills? paid|bills?", "BILL_PAY"),
     (r"(?:money )?transfers?", "TRANSFER"),
     (r"log-?in attempts?|logins?|log-?ins?|sign-?ins?", "LOGIN"),
 ]
 _TYPE_ALT = "|".join(f"(?:{p})" for p, _ in TYPE_PATTERNS)
 _TYPE_ITEM = rf"(?:(?:an?|the)\s+)?(?:{_TYPE_ALT})"
+ONEOF_TYPES_RE = re.compile(
+    rf"(?P<pre>\b(?:is|was)\s+(?:not one of|none of|not any of|one of|any of|among)(?: these| the following)?\s*:?\s*)"
+    rf"(?P<items>{_TYPE_ITEM}(?:\s*,\s*(?:(?:or|and)\s+)?{_TYPE_ITEM})*)\b(?!\s*(?:of|from|by|to|in)\b)")
 TYPE_LIST_RE = re.compile(
     rf"\b{_TYPE_ITEM}(?:\s*,\s*{_TYPE_ITEM})*\s*,?\s*(?:or|and)\s+{_TYPE_ITEM}\b")
 
@@ -258,6 +261,8 @@ def _mask_comparators(text: str) -> str:
                   lambda m: _tok("e", "eq", _enc(m.group("v") or m.group("w"))), text)
     text = re.sub(rf"\b(?:is|was|are|were)\s+(?P<v>{TOK}q:\d+{TOK}|true|false|null|the number\s+{NUM}|the string\s+{TOK}q:\d+{TOK})",
                   lambda m: _tok("e", "eq", _enc(m.group("v"))), text)
+    text = re.sub(rf"\b(?:is|was|are|were)\s+(?:exactly\s+)?(?P<v>{NUM})(?![\d+\-])(?!\s*(?:percent|per cent|%))",
+                  lambda m: _tok("e", "eq", _enc(m.group("v"))), text)
     return text
 
 
@@ -293,6 +298,7 @@ def _mask_structure(text: str, st: _State) -> str:
     def tl(m: re.Match) -> str:
         st.typesets.append(tuple(types_ordered(m.group(0))))
         return _tok("t", len(st.typesets) - 1)
+    text = ONEOF_TYPES_RE.sub(lambda m: m.group("pre") + tl(re.match(r"[\s\S]*", m.group("items"))), text)
     text = TYPE_LIST_RE.sub(tl, text)
     return text
 
@@ -318,13 +324,13 @@ FILLERS = [
     r"on top of (?:both of |all of |each of )?(?:those|that|these|this|them|it)(?: two| three)?,?",
     r"in addition(?: to (?:that|those|this))?,?", r"additionally,?", r"on top of all that,?",
     r"together with that,?", r"besides that,?", r"what's more,?", r"furthermore,?", r"moreover,?",
-    r"\balso\b", r"\bstill\b", r"\bat the same time\b", r"\bboth hold\b", r"\bboth are true\b",
+    r"\balso\b", r"\bstill\b(?! (?:spend|use|withdraw|send|pay))", r"\bat the same time\b", r"\bboth hold\b", r"\bboth are true\b",
 ]
 CONNECTIVES = [
     (r"\bit(?:'s| is| isn't| is not)? not the case that\b|\bit isn't the case that\b|\bit is false that\b", " \u00a7k:not\u00a7 "),
     (r"\b(?:all|each) of (?:these|the following)(?: conditions| things)?(?: (?:are|is|hold|holds) (?:true|met)| hold| apply| are met)?\s*:?", " \u00a7k:all\u00a7 "),
     (r"\b(?:any one|any|at least one|one or more) of (?:these|the following)(?: conditions| things)?(?: (?:is|are|holds?) (?:true|met)| holds?| applies)?\s*:?", " \u00a7k:any\u00a7 "),
-    (r"\b(two|three|four|five|six|2|3|4|5|6) things(?: (?:come|coming|are|all|must|hold|happen)(?: (?:together|true|hold|be true|at once|all true))*)?\s*:?", None),
+    (r"\b(two|three|four|five|six|2|3|4|5|6) things(?: (?:come|coming|are|all|must|hold|happen)(?: (?:together|true|hold|be true|at once|all true|both true|both hold|all hold))*)?\s*:?", None),
     (r"\bboth\b", " \u00a7k:both\u00a7 "),
     (r"\beither\b", " \u00a7k:either\u00a7 "),
     (r"\bas well as\b", " and "),
@@ -332,10 +338,11 @@ CONNECTIVES = [
 NUM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
 
-INCL_CLAUSE = (r"(?:this one included|including this one|this one also counts|this one counts too|counting this one"
-               r"|including the current (?:one|event|payment)|the current (?:one|event|payment) included"
-               r"|not counting this one|excluding this one|this one excluded|this one not included|without this one"
-               r"|this one does not count|this one doesn't count)")
+_CUR = r"(?:this|the current) (?:one|event|payment|transfer|transaction|card payment|cash[- ]?out|mfs cash[- ]?out|bill payment)(?: itself)?"
+INCL_CLAUSE = (rf"(?:{_CUR} (?:also |too |as well )?(?:counts?|counting|included|counted|is included|is counted)(?: too| as well)?(?: if it qualifies)?"
+               rf"|(?:including|counting|with|plus) {_CUR}(?: too| as well)?"
+               rf"|not counting {_CUR}|excluding {_CUR}|without {_CUR}"
+               rf"|{_CUR} (?:excluded|not included|not counted|is not counted|is not included|does not count|doesn't count))")
 
 
 def _mask_inclusion(text: str) -> str:
@@ -836,7 +843,9 @@ def _feature_leaf(exp: str, cmp: Optional[tuple], st: _State) -> Optional[dict]:
         narrowed = [f for f in cands if not f.include_current]
         if len(narrowed) == 1:
             cands = narrowed
-            st.mark_loose("inclusion of the current event not said")
+            # 'the earlier transfers ... before this event' already leaves the current one out
+            if not re.search(r"\b(?:earlier|previous|prior|before this)\b", s):
+                st.mark_loose("inclusion of the current event not said")
     if len(cands) != 1:
         raise ParseError(f"ambiguous feature: {[c.name for c in cands]}")
     f = cands[0]
@@ -892,12 +901,16 @@ def _field_leaf(s: str, cmp: Optional[tuple], st: _State) -> dict:
         raise ParseError(f"percentage of something the table may not define: {s!r}")
     if re.search(r"(?:average|usual|typical|normal) monthly|monthly average|average (?:outgoing )?(?:amount|spend(?:ing)?) (?:per|a|each) month", s):
         return _need(cmp, "event.customer.avg_monthly_out", s0)
-    if re.search(r"\bbalance\b|could still spend|can still spend|available to spend|left to spend|available amount", s):
+    if re.search(r"\bbalance\b|could (?:still )?spend|can (?:still )?spend|available to spend|left to spend|available amount", s):
         return _need(cmp, "account.balance", s0)
     if re.search(r"\bhour\b|o'clock|on a (?:dhaka )?clock|clock in dhaka|dhaka clock", s):
         return _need(cmp, "txn.hour", s0)
-    if re.search(r"first paid|first sent|first (?:made a )?payment to|first transferred", s) and re.search(r"days?", s):
-        return _need(cmp, "counterparty.first_seen_days", s0)
+    if re.search(r"first paid|first sent|first (?:made a )?payment to|first transferred", s):
+        if re.search(r"days?", s):
+            return _need(cmp, "counterparty.first_seen_days", s0)
+        if cmp is not None and (cmp[0] == "is_missing" or isinstance(cmp[1], str)
+                                or (isinstance(cmp[1], list) and all(isinstance(x, str) for x in cmp[1]))):
+            return _leaf("event.counterparty.first_seen", cmp)
     if re.search(r"beneficiar|saved (?:this |the )?payee|added (?:this |the )?payee|added as a payee|saved as a payee", s):
         return _need(cmp, "counterparty.mins_since_beneficiary_add", s0)
     if re.search(r"confirmed|fraudster", s):
@@ -947,7 +960,7 @@ def _field_leaf(s: str, cmp: Optional[tuple], st: _State) -> dict:
         if am and am.group(1) in ENUMS["age_band"]:
             return {"fact": "event.customer.age_band", "op": "eq", "value": am.group(1)} if not _neg(s) else _loose_neg(st, "event.customer.age_band", am.group(1))
         raise ParseError(f"age phrasing: {s!r}")
-    if re.search(r"entry mode|\bonline\b|point[- ]of[- ]sale|\bpos\b|in[- ]person|in[- ]store|card (?:is |was )?(?:used|present)", s):
+    if re.search(r"entry mode|\bonline\b|point[- ]of[- ]sale|\bpos\b|in[- ]person|in[- ]store|how the card (?:is |was )?used|card[- ]present", s):
         if cmp is not None:
             return _leaf("event.entry_mode", cmp)
         hits = _enum_in(s, ENTRY_WORDS)
@@ -1004,16 +1017,17 @@ def _field_leaf(s: str, cmp: Optional[tuple], st: _State) -> dict:
         (r"\bdevice\b", "event.device_id"),
         (r"source country|country (?:it|the money|the remittance) (?:was |is )?(?:sent|came|comes) from|remittance (?:came|comes) from", "event.source_country"),
         (r"salary|employer|who paid", "event.source"),
-        (r"(?:customer'?s? )?(?:id|identifier) of the customer|customer'?s? id|customer id", "event.customer.id"),
+        (r"(?:customer'?s? )?(?:id|identifier) of the customer|customer'?s? (?:id|identifier)|customer id", "event.customer.id"),
         (r"\bcity\b|\bdistrict\b|\bplace\b|\blocation\b|\bgeo\b|made in|made from|where (?:it|this) (?:was|is) made", "event.geo"),
-        (r"account'?s? id|account id|the account is", "event.account_id"),
+        (r"account'?s? id|account id|^(?:the |this |their |the customer's )?account\s*\u2218\s*$", "event.account_id"),
     ]
     for pat, fact in table:
         if re.search(pat, s):
             if cmp is None:
                 qs = _quotes_in(s, st)
                 if len(qs) == 1:
-                    st.mark_loose(f"{fact} compared to a bare quoted value")
+                    if not (fact == "event.geo" and re.search(rf"\bmade (?:in|from|at) {TOK}q:\d+{TOK}\s*$", s)):
+                        st.mark_loose(f"{fact} compared to a bare quoted value")
                     return {"fact": fact, "op": "eq", "value": qs[0]}
                 raise ParseError(f"{fact} without a comparison: {s!r}")
             return _leaf(fact, cmp)
@@ -1035,6 +1049,11 @@ def _field_leaf(s: str, cmp: Optional[tuple], st: _State) -> dict:
         fact = _domain_fact(s, cmp[1])
         if fact:
             return _leaf(fact, cmp)
+        # 'the customer is "C-113"': a customer named by its identifier
+        vals = cmp[1] if isinstance(cmp[1], list) else [cmp[1]]
+        if (re.fullmatch(r"(?:the |this )?customer\s*\u2218\s*", s) and vals
+                and all(isinstance(v, str) and v not in ENUMS["segment"] + ENUMS["age_band"] for v in vals)):
+            return _leaf("event.customer.id", cmp)
 
     raise ParseError(f"unrecognised condition: {s!r}")
 
@@ -1116,6 +1135,9 @@ def _pre(t: str) -> str:
     """Rewrites that keep connective words from being read as outcome or split words."""
     t = re.sub(r"\b(these|following|which|that|those|both|all|conditions?|things?|it)\s+(holds?|hold true|holds true)\b",
                r"\1 are true", t)
+    t = re.sub(rf"\breset (?:was |is )?(?:done |made |performed |carried out )?(?:by|via|through|using|with)\s+(?={TOK}q:)",
+               "reset method is ", t)
+    t = re.sub(r"\bcity or district\b", "city", t)
     t = re.sub(r"\blogged in or (?:made |sent )?(?:money )?transfers\b", "logins or transfers", t)
     t = re.sub(r"\b(?:made |sent )?(?:money )?transfers or logged in\b", "transfers or logins", t)
     t = re.sub(r"\b(?:made |sent |did )?transfers or (?:made |did )?(?:mfs )?cash[- ]?outs\b", "transfers or mfs cash-outs", t)

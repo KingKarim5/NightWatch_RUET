@@ -2,7 +2,13 @@
 
 * exact parse            -> used immediately (no network, fully deterministic)
 * loose parse            -> used at once, replaced by a validated LLM answer if one arrives
-* parse failure          -> LLM; if that fails too, the rule is skipped (never matches)
+                            within LLM_WAIT_S of the ruleset's arrival
+* parse failure          -> LLM; if that fails too, the lenient parse (unknown part = missing fact)
+
+Within one night a ruleset is sealed the first time an event reads it: an LLM answer
+that arrives later only goes to the cache for future nights, so the same ruleset
+never changes meaning in the middle of a night, and no event waits on the LLM for
+more than LLM_WAIT_S.
 
 Compiled texts are cached process-wide and in-flight LLM calls are shared, so the
 many concurrent nights that reuse a ruleset pay for each text once. Compilation
@@ -13,12 +19,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import time
 from typing import Any, Optional
 
 from . import llm
 from .nlrules import ParseError, compile_text, outcome_of
 
 log = logging.getLogger("nightwatch.compiler")
+
+LLM_WAIT_S = float(os.getenv("NW_LLM_WAIT", "2.5"))
 
 CACHE: dict[str, dict] = {}                 # text -> compiled (final)
 INFLIGHT: dict[str, asyncio.Task] = {}      # text -> LLM task
@@ -52,6 +62,8 @@ async def _llm_for(text: str, parsed: Optional[dict]) -> Optional[dict]:
 class RulesetJob:
     def __init__(self, ruleset: dict, previous: Optional["RulesetJob"] = None):
         self.version = ruleset.get("version")
+        self.created = time.monotonic()
+        self.sealed = False
         d = ruleset.get("default") or {}
         self.default = {"decision": d.get("decision") or "APPROVE", "reason": d.get("reason") or "NONE"}
         self.rules: list[dict[str, Any]] = []
@@ -109,16 +121,22 @@ class RulesetJob:
             out = None
         if out is not None:
             CACHE[text] = out
-            self._apply(entry, out, "llm")
+            if not self.sealed:
+                self._apply(entry, out, "llm")
         elif parsed is not None:
             CACHE[text] = parsed
         else:
             log.error("rule %s skipped: parser and LLM both failed", entry["id"])
 
     async def ready(self, timeout: float) -> "RulesetJob":
-        if self._task is not None and not self._task.done():
-            try:
-                await asyncio.wait_for(asyncio.shield(self._task), timeout=timeout)
-            except asyncio.TimeoutError:
-                log.warning("ruleset %s not fully compiled in time; using what is ready", self.version)
+        if self._task is not None and not self._task.done() and not self.sealed:
+            wait = min(timeout, self.created + LLM_WAIT_S - time.monotonic())
+            if wait > 0:
+                try:
+                    await asyncio.wait_for(asyncio.shield(self._task), timeout=wait)
+                except asyncio.TimeoutError:
+                    pass
+            if not self._task.done():
+                log.warning("ruleset %s: LLM still busy; sealing with the parser's reading", self.version)
+        self.sealed = True
         return self

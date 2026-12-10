@@ -17,9 +17,9 @@ a self-contained project; paths below are relative to that folder. Shafin's Fast
 |---|---|
 | Service (`/health`, `/decide`) | Done, single process, in-memory state |
 | Night 0 replay | **40/40 checks** in-process and over real HTTP |
-| Test suite | **79 passing** (`pytest -q`); CI runs the tests and the Night 0 replay on every push |
+| Test suite | **265 passing** (`pytest -q`): 129 blind rule wordings, 57 spec corner cases; CI runs the tests and the Night 0 replay on every push |
 | Load | 6 concurrent nights × 30-request rush: no errors. Higher local loads are limited by the Windows test machine, not the engine (0 timeouts, 0 exceptions in logs) |
-| LLM fallback | Built, unit-tested with a stub, **not tested live** (no API key on the dev machine) |
+| LLM fallback | Built, unit-tested with a stub, **not tested live** (no API key on the dev machine). Waits at most `NW_LLM_WAIT` (2.5 s) and never changes a ruleset mid-night |
 | GitHub repo | Pushed to `main` as one commit on top of Shafin's history: his version unchanged at the root, this one in `Nahiyan's version/` |
 | Deployment | **Not deployed**. Team host: Railway, with **Root Directory = `Nahiyan's version`** (steps in README → Deploy) |
 | Explanation video | Not recorded |
@@ -60,10 +60,10 @@ Audited against both PDFs, section by section. "Test" names the test that proves
 | PS §11.1 | Taka score = apply official rules exactly; **no fraud checks of our own** | everywhere | — |
 | PS §12 | < 8 s per request incl. held-back events and compilation | budgets in `engine`, background compile | loadtest |
 | RL §1.2 | priority ascending, ties by id codepoint; disabled rules skipped completely | `_money_out` | test_combination |
-| RL §1.3–1.4 | operators; missing/null/wrong type → false (incl. neq, not_in); `not` flips; strict types; contains_any NFC + lower-case; empty-string element matches | `facts.eval_leaf` | test_parser, engine tests |
+| RL §1.3–1.4 | operators; missing/null/wrong type → false (incl. neq, not_in); `not` flips; strict types; contains_any NFC + lower-case; empty-string element matches | `facts.eval_leaf` | test_spec_corners |
 | RL §1.5 | built-ins (balance before event, Dhaka hour, geo_is_home only with geo, pct floor, payee facts) | `facts.FactContext` | test_parser, replay |
-| RL §1.6 | features over full history (any decision), windows `[t−W, t]`, key match by type, include-current only where stated, undefined → missing | `facts.compute_feature`, `keywords.py` | replay, test_out_of_order |
-| RL §1.7 | desk conventions (names, numbers, quotes, enums, types, boundaries, not/missing, lists, grouping, outcome words) | `nlrules.py` | test_parser (56 phrasings) |
+| RL §1.6 | features over full history (any decision), windows `[t−W, t]`, key match by type, include-current only where stated, undefined → missing | `facts.compute_feature`, `keywords.py` | test_spec_corners, replay |
+| RL §1.7 | desk conventions (names, numbers, quotes, enums, types, boundaries, not/missing, lists, grouping, outcome words) | `nlrules.py` | test_parser, test_parser_blind (129 new phrasings) |
 | RL §1.8 | failed compile: previous ruleset stays / default only | we never fail: lenient leaf → missing fact | test_compiler |
 | RL §2 | every keyword of the table | `keywords.py`, `prompt.py` | test_parser |
 
@@ -161,6 +161,18 @@ curl -X POST localhost:8000/compile -d '{"text":"If the amount is 50000 Taka or 
 **Asked:** keep this work in a folder "Nahiyan's version" with its own README and everything, so the other members find it easily; then push.
 **Done:** rebuilt the unpushed commit: the repository root is exactly Shafin's version again (his README, Dockerfile, `app/`, `tests/`), and this whole project moved into `Nahiyan's version/` (engine, tests, tools, Dockerfile, Procfile, render.yaml, requirements, pyproject, .gitignore, .dockerignore, README, this file, Night 0 sample). New at the root only: `.gitattributes`, `.github/workflows/ci.yml` (one job per version) and `problem_set/Night_Watch_Night_0.json` (Shafin's Night 0 test needed it). This replaces #5's `tests_prototype/` layout. Tests: 79 here, 81 at the root; Night 0 40/40. Pushed to `main` (fast-forward). Railway must use Root Directory `Nahiyan's version`.
 **Left:** deploy on Railway (Root Directory!), replay against the live URL, video, form.
+
+### #7: rulebook re-audit and corner-case testing (10 Dec 2026)
+**Asked:** check both PDFs again for anything violated or missing, fix it, test many more corner cases.
+**Done:** re-read both PDFs line by line against `facts.py`, `engine.py`, `validation.py`, `compiler.py`, `server.py`. The engine semantics matched every clause; no engine change was needed. Wrote two blind sets of 129 new rule wordings (every keyword, table-verbatim feature meanings, outcome-first, two sentences, deep nesting, typed values, empty lists) and fixed every gap they exposed in `nlrules.py`:
+- silent wrong readings: "the card used is "K-1"" was read as entry mode; "what the customer could still spend" was read as the amount (the filler word "still" was dropped);
+- "the current event also counting" (the keyword table's own wording) was not recognised as include-current;
+- "is 0" (bare-number equality), "paid 3 bills", "city or district" (its "or" split the condition), "reset was done by "X"", "two things are both true:", "is one of these: card payment, bill payment", "the customer is "C-1"", "the account is "A-1"", "the date this customer first paid this payee";
+- "earlier … before this event" now counts as excluding the current event (exact, no LLM call).
+`compiler.py`: a ruleset is sealed when first read, so a late LLM answer never changes a rule's meaning mid-night (it only goes to the cache for later nights), and no event waits more than `NW_LLM_WAIT` (2.5 s) for the LLM.
+New tests: `tests/test_parser_blind.py` (129), `tests/test_spec_corners.py` (57: operators, missing vs zero, window ends, include-current, missing keys, last-value features, Dhaka calendar, verdicts, capacity, freeze, duplicates, stale, validation codes, malformed bodies, rush), one sealing test in `test_compiler.py`. 265 pass; Night 0 40/40 in-process and over HTTP; 6-night load test: no problems; the 104-text rule pool compiles unchanged.
+**Found:** nothing in the engine violates the PDFs. Remaining judgement calls are listed in §4.
+**Left:** deploy (Root Directory `Nahiyan's version`), replay against the live URL, restart the service, video, form before 10 PM.
 
 ---
 
