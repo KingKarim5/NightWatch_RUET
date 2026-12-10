@@ -242,3 +242,104 @@ def test_shorthand_event_type_segment_and_payers():
             ConditionLeaf(fact="f.payers_60m", op="gte", value=3),
         ]
     )
+
+
+def test_adversarial_precedence_nesting_lists_units_and_outcome_first():
+    ruleset = compile_ruleset(
+        {
+            "version": "R-ADV",
+            "default": {"decision": "APPROVE", "reason": "NONE"},
+            "rules": [
+                {
+                    "id": "R-P1",
+                    "priority": 1,
+                    "enabled": True,
+                    "text": (
+                        "If it is not the case that the login failed, and the amount is 200 percent or more "
+                        "of the monthly avg? Wait: the amount as a percentage of the customer's average monthly outgoing amount is 200 percent or more, "
+                        "then decline it as card testing, and don't check any further rules."
+                    ).replace(
+                        "the amount is 200 percent or more of the monthly avg? Wait: ", ""
+                    ),
+                },
+                {
+                    "id": "R-P2",
+                    "priority": 2,
+                    "enabled": True,
+                    "text": (
+                        "If either the event type is one of: a transfer, a card payment, or a bill payment, "
+                        "or the customer's age band is one of: aged 60 or more, 46-59, "
+                        "and the customer's SIM swap was 30 minutes ago or less, "
+                        "then hold it for the analysts as an account takeover, and keep checking the rest."
+                    ),
+                },
+                {
+                    "id": "R-P3",
+                    "priority": 3,
+                    "enabled": True,
+                    "text": (
+                        "Decline it as mule activity when the customer is one of: elderly, student, "
+                        "and any one of these: the city where this event was made is the customer's home city, "
+                        "the payee was added as a beneficiary 10 minutes ago or less. "
+                        "Freeze the account, and don't check any further rules."
+                    ),
+                },
+                {
+                    "id": "R-P4",
+                    "priority": 4,
+                    "enabled": True,
+                    "text": (
+                        "If both the bank's analysts have confirmed this payee as a fraudster, "
+                        "and the number of distinct MFS agents in the 90 minutes before this event including the current event is 3 or more, "
+                        "then decline it as mule activity, and don't check any further rules."
+                    ),
+                },
+                {
+                    "id": "R-P5",
+                    "priority": 5,
+                    "enabled": True,
+                    "text": (
+                        "If the largest outgoing payment in the 10 minutes before this event is 5000 or more, "
+                        "then hold it as card testing, and keep checking the rest."
+                    ),
+                },
+            ],
+        }
+    )
+    r1, r2, r3, r4, r5 = ruleset.rules
+    assert r1.when == ConditionAll(
+        children=[
+            ConditionNot(child=ConditionLeaf(fact="event.success", op="eq", value=False)),
+            ConditionLeaf(fact="txn.amount_pct_of_monthly_avg", op="gte", value=200),
+        ]
+    )
+    assert r2.when == ConditionAll(
+        children=[
+            ConditionAny(
+                children=[
+                    ConditionLeaf(fact="event.type", op="in", value=["TRANSFER", "CARD_TXN", "BILL_PAY"]),
+                    ConditionLeaf(fact="event.customer.age_band", op="in", value=["60+", "46-59"]),
+                ]
+            ),
+            ConditionLeaf(fact="f.mins_since_sim_swap", op="lte", value=30),
+        ]
+    )
+    assert r3.freeze is True and r3.stop is True and r3.decision == "DECLINE"
+    assert r3.when == ConditionAll(
+        children=[
+            ConditionLeaf(fact="event.customer.segment", op="in", value=["ELDERLY", "STUDENT"]),
+            ConditionAny(
+                children=[
+                    ConditionLeaf(fact="txn.geo_is_home", op="eq", value=True),
+                    ConditionLeaf(fact="counterparty.mins_since_beneficiary_add", op="lte", value=10),
+                ]
+            ),
+        ]
+    )
+    assert r4.when == ConditionAll(
+        children=[
+            ConditionLeaf(fact="counterparty.confirmed_fraud", op="eq", value=True),
+            ConditionLeaf(fact="f.agents_90m", op="gte", value=3),
+        ]
+    )
+    assert r5.when == ConditionLeaf(fact="__unknown__", op="gte", value=5000)
