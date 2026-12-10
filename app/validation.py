@@ -14,7 +14,8 @@ from app.models import (
     typed_key,
 )
 
-_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:\d{2}|Z)$")
+# The spec fixes Bangladesh time: whole seconds with an explicit +06:00 offset.
+_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+06:00$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _TYPE_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -56,6 +57,19 @@ def parse_iso_date(date_str: Any) -> date:
 def canonical_equal(a: Any, b: Any) -> bool:
     """Deep JSON equality distinguishing bool from int and ignoring dict key order."""
     return typed_key(a) == typed_key(b)
+
+
+def canonical_event_equal(a: Any, b: Any) -> bool:
+    """Payload equality for duplicate detection.
+
+    received_at is the network's arrival stamp: §7.2 says no rule and no pipeline
+    step uses it, so a re-stamped duplicate is still the same delivery. Every other
+    field, including ts, must match exactly (and bool is not int).
+    """
+    if isinstance(a, dict) and isinstance(b, dict):
+        a = {k: v for k, v in a.items() if k != "received_at"}
+        b = {k: v for k, v in b.items() if k != "received_at"}
+    return canonical_equal(a, b)
 
 
 def _check_required_keys(obj: dict[str, Any], keys: tuple[str, ...]) -> tuple[str, int] | None:

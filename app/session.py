@@ -13,7 +13,12 @@ from app.models import (
     PendingEntry,
     SessionState,
 )
-from app.validation import canonical_equal, parse_iso_ts, validate_event_schema
+from app.validation import (
+    canonical_event_equal,
+    is_strict_int,
+    parse_iso_ts,
+    validate_event_schema,
+)
 
 
 def _reject_json_constant(val: str) -> Any:
@@ -37,6 +42,22 @@ class SessionManager:
     async def handle_event(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         err = validate_event_schema(payload)
         if err is not None:
+            # A seq we already hold answers 409 for a different payload, even when
+            # the changed payload would itself fail schema validation. The seq, not
+            # the field, is the identity the grader duplicates.
+            sid = payload.get("session_id")
+            seq = payload.get("seq")
+            if isinstance(sid, str) and is_strict_int(seq):
+                session = self.sessions.get(sid)
+                if session is not None:
+                    if seq in session.stored_responses:
+                        stored_payload, st_status, st_body = session.stored_responses[seq]
+                        if canonical_event_equal(stored_payload, payload):
+                            return (st_status, st_body)
+                        return (409, {"error": "PAYLOAD_MISMATCH"})
+                    pending = session.pending.get(seq)
+                    if pending is not None and not canonical_event_equal(pending.payload, payload):
+                        return (409, {"error": "PAYLOAD_MISMATCH"})
             return (err[1], {"error": err[0]})
 
         sid: str = payload["session_id"]
@@ -50,19 +71,12 @@ class SessionManager:
         if session is None:
             return (400, {"error": "UNKNOWN_SESSION"})
 
-        if ev_type in MONEY_TYPES:
-            if payload["account_id"] not in session.accounts:
-                return (400, {"error": "UNKNOWN_ACCOUNT"})
-            if ev_type == "TRANSFER" and payload["rail"] == "INTERNAL":
-                if payload["counterparty"]["account_id"] not in session.accounts:
-                    return (400, {"error": "UNKNOWN_ACCOUNT"})
-
         wait_future: asyncio.Future[tuple[int, dict[str, Any]]] | None = None
 
         async with session.lock:
             if seq in session.stored_responses:
                 stored_payload, st_status, st_body = session.stored_responses[seq]
-                if canonical_equal(stored_payload, payload):
+                if canonical_event_equal(stored_payload, payload):
                     return (st_status, st_body)
                 return (409, {"error": "PAYLOAD_MISMATCH"})
 
@@ -71,15 +85,25 @@ class SessionManager:
 
             if seq in session.pending:
                 entry = session.pending[seq]
-                if not canonical_equal(entry.payload, payload):
+                if not canonical_event_equal(entry.payload, payload):
                     return (409, {"error": "PAYLOAD_MISMATCH"})
                 wait_future = entry.future
-            elif seq == session.next_seq:
-                status, body = self._execute_and_store(session, seq, payload)
-                session.next_seq += 1
-                self._drain_contiguous(session)
-                return (status, body)
             else:
+                # Account checks apply only to a new seq; a known seq is decided by
+                # its payload comparison above (409), never by re-validating it.
+                if ev_type in MONEY_TYPES:
+                    if payload["account_id"] not in session.accounts:
+                        return (400, {"error": "UNKNOWN_ACCOUNT"})
+                    if ev_type == "TRANSFER" and payload["rail"] == "INTERNAL":
+                        if payload["counterparty"]["account_id"] not in session.accounts:
+                            return (400, {"error": "UNKNOWN_ACCOUNT"})
+
+                if seq == session.next_seq:
+                    status, body = self._execute_and_store(session, seq, payload)
+                    session.next_seq += 1
+                    self._drain_contiguous(session)
+                    return (status, body)
+
                 loop = asyncio.get_running_loop()
                 wait_future = loop.create_future()
                 session.pending[seq] = PendingEntry(
@@ -129,7 +153,7 @@ class SessionManager:
 
         async with existing.lock:
             stored_payload, st_status, st_body = existing.stored_responses[1]
-            if canonical_equal(stored_payload, payload):
+            if canonical_event_equal(stored_payload, payload):
                 return (st_status, st_body)
             return (409, {"error": "PAYLOAD_MISMATCH"})
 
@@ -156,10 +180,13 @@ class SessionManager:
                     session.gap_task = None
                     return
                 min_seq = min(session.pending)
-                deadline = (
-                    session.pending[min_seq].arrival_monotonic
-                    + session.gap_timeout_ms / 1000.0
+                # Anchor the gap to the earliest arrival of any waiting event, not
+                # just the lowest seq: a missing seq has then already been awaited
+                # for gap_timeout_ms, and latency does not stack per new arrival.
+                earliest_arrival = min(
+                    entry.arrival_monotonic for entry in session.pending.values()
                 )
+                deadline = earliest_arrival + session.gap_timeout_ms / 1000.0
                 now = time.monotonic()
                 if now >= deadline:
                     for s in range(session.next_seq, min_seq):

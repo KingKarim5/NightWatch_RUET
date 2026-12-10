@@ -4,4 +4,8 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 docs/
+video/
+story/
+*.mp4
+*.mov
 problem_set/*.pdf

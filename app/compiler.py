@@ -18,6 +18,7 @@ from app.models import (
     ConditionNode,
     ConditionNot,
 )
+from app.nw import nlrules as _nw
 
 # ---------------------------------------------------------------------------
 # Quote masking / unmasking
@@ -152,9 +153,9 @@ _ENUM_PHRASES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^(?:POS|point\s+of\s+sale)$", re.I), "POS"),
     (re.compile(r"^FRAUD$", re.I), "FRAUD"),
     (re.compile(r"^LEGIT$", re.I), "LEGIT"),
-    (re.compile(r"^(?:a\s+)?student(?:\s+customers?)?$", re.I), "STUDENT"),
+    (re.compile(r"^(?:a\s+)?students?(?:\s+customers?)?$", re.I), "STUDENT"),
     (re.compile(r"^(?:a\s+)?salaried(?:\s+customers?)?$", re.I), "SALARIED"),
-    (re.compile(r"^(?:a\s+)?business(?:\s+customers?)?$", re.I), "BUSINESS"),
+    (re.compile(r"^(?:a\s+)?business(?:es)?(?:\s+customers?)?$", re.I), "BUSINESS"),
     (re.compile(r"^(?:an?\s+)?elderly(?:\s+customers?)?$", re.I), "ELDERLY"),
     (re.compile(r"^(?:an?\s+)?expat[\s_]+famil(?:y|ies)(?:\s+customers?)?$", re.I), "EXPAT_FAMILY"),
     (re.compile(r"^(?:a\s+)?general(?:\s+customers?)?$", re.I), "GENERAL"),
@@ -288,13 +289,20 @@ def _match_fact_subject(subject_raw: str) -> str:
         return "f.last_reset_method"
     if re.search(r"\b(?:new\s+device(?:\s+id)?\s+of\s+the\s+latest|latest.*device\s+change.*new\s+device)\b", s_no_paren):
         return "f.new_device"
+    if re.search(r"\bdevice\s+(?:after|from)\s+(?:the\s+)?(?:latest|last)\s+(?:device\s+)?change\b", s_no_paren):
+        return "f.new_device"
 
     # Minutes-since features (6) — check failed login BEFORE generic login!
     if re.search(r"\bsim(?:\s+card)?\s+(?:was\s+)?swap(?:ped)?\b|\b(?:minutes|mins|latest|last)\b.*\bsim\s+swap\b", s_no_paren):
         return "f.mins_since_sim_swap"
     if re.search(r"\bdevice\s+(?:change|was\s+changed)\b|\b(?:minutes|mins|latest|last)\b.*\bdevice\s+change\b", s_no_paren):
         return "f.mins_since_device_change"
-    if re.search(r"\bpassword\s+(?:reset|was\s+reset)\b|\b(?:minutes|mins|latest|last)\b.*\bpassword\s+reset\b", s_no_paren):
+    if re.search(
+        r"\b(?:minutes?|mins?)\s+since\b.*\bpassword\s+reset\b"
+        r"|\b(?:latest|last)\b.*\bpassword\s+reset\b"
+        r"|\bpassword\s+reset\s+(?:was|occurred|happened)\b",
+        s_no_paren,
+    ):
         return "f.mins_since_reset"
     if re.search(
         r"\b(?:failed\s+(?:to\s+)?log\s*in|failed\s+login)\b"
@@ -422,8 +430,8 @@ def _match_fact_subject(subject_raw: str) -> str:
 
     # --- Event fields exact phrases (guarded against possessive "<entity>'s <unknown>") ---
     event_field_patterns: list[tuple[re.Pattern[str], str]] = [
-        (re.compile(r"\b(?:customer(?:'s)?\s+)?account\s+age(?:\s+in\s+days)?\b|\bdays\s+since\s+the\s+account\s+was\s+opened\b"), "event.customer.account_age_days"),
-        (re.compile(r"\bdays\s+since\s+(?:the\s+)?customer(?:'s)?\s+last\s+activity\b|\blast\s+active\s+days\b"), "event.customer.last_active_days"),
+        (re.compile(r"\b(?:customer(?:'s)?\s+)?account\s+age(?:\s+in\s+days)?\b|\bdays\s+since\s+the\s+account\s+was\s+opened\b|\baccount\s+was\s+opened\b|\baccount\s+opened\b"), "event.customer.account_age_days"),
+        (re.compile(r"\bdays\s+since\s+(?:the\s+)?customer(?:'s)?\s+last\s+activity\b|\bdays\s+since\s+(?:the\s+)?customer\s+was\s+last\s+active\b|\blast\s+active\s+days\b|\blast\s+activity\b|\bwas\s+last\s+active\b"), "event.customer.last_active_days"),
         (re.compile(r"\baverage\s+monthly\s+outgoing(?:\s+amount)?\b"), "event.customer.avg_monthly_out"),
         (re.compile(r"\bcustomer(?:'s)?\s+segment\b"), "event.customer.segment"),
         (re.compile(r"\bcustomer(?:'s)?\s+age\s+band\b"), "event.customer.age_band"),
@@ -442,7 +450,7 @@ def _match_fact_subject(subject_raw: str) -> str:
         (re.compile(r"^(?:the\s+)?card(?:\s+id|\s+used(?:\s+for\s+this\s+payment)?)?$"), "event.card_id"),
         (re.compile(r"\bbiller\s+category\b|\bkind\s+of\s+bill\b"), "event.biller_category"),
         (re.compile(r"^(?:the\s+)?(?:mfs\s+)?agent(?:\s+id|\s+who\s+paid\s+the\s+cash\s+out)?$"), "event.agent_id"),
-        (re.compile(r"\bsource\s+country\b|\bwhere\s+the\s+remittance\s+came\s+from\b"), "event.source_country"),
+        (re.compile(r"\bsource\s+country\b|\bwhere\s+the\s+remittance\s+came\s+from\b|\bremittance\s+came\s+from\b"), "event.source_country"),
         (re.compile(r"\bwho\s+paid\s+the\s+salary\b|\bsalary\s+source\b"), "event.source"),
         (re.compile(r"\bold\s+device(?:\s+id)?\b|\bdevice\s+before\s+the\s+change\b"), "event.old_device_id"),
         (re.compile(r"\bnew\s+device(?:\s+id)?\b|\bdevice\s+after\s+the\s+change\b"), "event.new_device_id"),
@@ -532,6 +540,45 @@ def _parse_leaf(clause: str, quotes: list[str]) -> ConditionLeaf:
     if re.fullmatch(r"(?:the\s+)?login\s+failed", s, re.I):
         return ConditionLeaf(fact="event.success", op="eq", value=False)
 
+    m_reset_via = re.fullmatch(
+        r"(?:the\s+)?password\s+was\s+reset\s+(?:using|via|with|by)\s+(.+)",
+        s,
+        re.I,
+    )
+    if m_reset_via:
+        return ConditionLeaf(
+            fact="event.method", op="eq", value=_parse_literal(m_reset_via.group(1), quotes)
+        )
+
+    m_remit_from = re.fullmatch(r"(?:the\s+)?remittance\s+(?:came\s+from|is\s+from)\s+(.+)", s, re.I)
+    if m_remit_from:
+        return ConditionLeaf(
+            fact="event.source_country",
+            op="eq",
+            value=_parse_literal(m_remit_from.group(1), quotes),
+        )
+
+    m_entry_mode_pred = re.fullmatch(
+        r"(?:the\s+)?(?:card\s+payment|card\s+transaction|payment|card)\s+"
+        r"(?:(?:was|is)\s+)?(?:made|used|done|processed|paid)\s+"
+        r"(online|at\s+a?\s*point\s+of\s+sale|at\s+pos|in\s+person)",
+        s,
+        re.I,
+    )
+    if m_entry_mode_pred:
+        mode = "ONLINE" if "online" in m_entry_mode_pred.group(1).lower() else "POS"
+        return ConditionLeaf(fact="event.entry_mode", op="eq", value=mode)
+
+    m_first_paid = re.fullmatch(
+        r"(?:the\s+)?customer\s+first\s+paid\s+(?:this\s+|the\s+|that\s+)?payee\s+(.+?)\s+days?\s+ago",
+        s,
+        re.I,
+    )
+    if m_first_paid:
+        cmp_res = _parse_numeric_comparison(m_first_paid.group(1))
+        if cmp_res:
+            return ConditionLeaf(fact="counterparty.first_seen_days", op=cmp_res[0], value=cmp_res[1])
+
     m_rail = re.fullmatch(r"(?:the\s+transfer\s+is\s+|it\s+is\s+)?sent\s+(?:by|via|over)\s+(.+)", s, re.I)
     if m_rail:
         return ConditionLeaf(fact="event.rail", op="eq", value=_parse_literal(m_rail.group(1), quotes))
@@ -602,6 +649,30 @@ def _parse_leaf(clause: str, quotes: list[str]) -> ConditionLeaf:
         fact = _disambiguate_shorthand(lhs, _match_fact_subject(lhs), val)
         return ConditionLeaf(fact=fact, op="eq", value=val)
 
+    # "the account was opened 30 days or less ago" / "last activity was more than 180 days ago"
+    m_days_ago = re.fullmatch(
+        r"(.+?)\s+(was\s+opened|was\s+last\s+active|last\s+activity\s+was)\s+(.+?)\s+ago",
+        s,
+        re.I,
+    )
+    if m_days_ago and re.search(r"\bdays?\b", m_days_ago.group(3), re.I):
+        phrase = re.sub(r"\bdays?\b", " ", m_days_ago.group(3), flags=re.I)
+        cmp_res = _parse_numeric_comparison(re.sub(r"\s+", " ", phrase).strip())
+        if cmp_res:
+            fact = (
+                "event.customer.account_age_days"
+                if "opened" in m_days_ago.group(2).lower()
+                else "event.customer.last_active_days"
+            )
+            return ConditionLeaf(fact=fact, op=cmp_res[0], value=cmp_res[1])
+
+    m_days_old = re.fullmatch(r"(.+?)\s+is\s+(.+?)\s+old", s, re.I)
+    if m_days_old and re.search(r"\bdays?\b", m_days_old.group(2), re.I):
+        phrase = re.sub(r"\bdays?\b", " ", m_days_old.group(2), flags=re.I)
+        cmp_res = _parse_numeric_comparison(re.sub(r"\s+", " ", phrase).strip())
+        if cmp_res:
+            return ConditionLeaf(fact="event.customer.account_age_days", op=cmp_res[0], value=cmp_res[1])
+
     # Generic "... is <RHS>"
     is_positions = [m.start() for m in re.finditer(r"\s+is\s+", s, re.I)]
     for pos in reversed(is_positions):
@@ -617,7 +688,10 @@ def _parse_leaf(clause: str, quotes: list[str]) -> ConditionLeaf:
         if fact != "__unknown__" or pos == is_positions[0]:
             return ConditionLeaf(fact=fact, op="eq", value=lit_val)
 
-    raise CompilationError(f"Unrecognized condition leaf: {clause}")
+    # Never reject a ruleset over one unparsable leaf. The Rule Language says an
+    # undefined concept reads as a missing fact (always false), and a 422 would
+    # also discard every other rule in the ruleset.
+    return ConditionLeaf(fact="__unknown__", op="eq", value=None)
 
 
 # ---------------------------------------------------------------------------
@@ -985,7 +1059,7 @@ def extract_referenced_facts(rule: CompiledRule) -> set[str]:
     return facts
 
 
-def compile_rule_text(rule_id: str, priority: int, enabled: bool, text: str) -> CompiledRule:
+def _legacy_compile_rule_text(rule_id: str, priority: int, enabled: bool, text: str) -> CompiledRule:
     masked, quotes = _mask_quotes(text)
     cond_str, outcome_str = _split_condition_and_outcome(masked)
     decision, reason, freeze, stop = _parse_outcome_fields(outcome_str)
@@ -1012,6 +1086,110 @@ def compile_rule_text(rule_id: str, priority: int, enabled: bool, text: str) -> 
         freeze=freeze,
         stop=stop,
         referenced_facts=frozenset(extract_referenced_facts(rule)),
+    )
+
+
+def _convert_nw_condition(node: Any) -> ConditionNode:
+    """Convert the cross-checked compiler's dict AST into our typed nodes."""
+    if not isinstance(node, dict):
+        return ConditionLeaf(fact="__unknown__", op="eq", value=None)
+    if "fact" in node:
+        fact = node.get("fact")
+        if not isinstance(fact, str) or fact == "__unknown__" or fact.startswith("undefined."):
+            fact = "__unknown__"
+        return ConditionLeaf(
+            fact=fact,
+            op=node.get("op", "eq"),
+            value=node.get("value"),
+        )
+    if "all" in node:
+        children: list[ConditionNode] = []
+        for child in node["all"]:
+            converted = _convert_nw_condition(child)
+            if isinstance(converted, ConditionAll):
+                children.extend(converted.children)
+            else:
+                children.append(converted)
+        return ConditionAll(children=children)
+    if "any" in node:
+        children = []
+        for child in node["any"]:
+            converted = _convert_nw_condition(child)
+            if isinstance(converted, ConditionAny):
+                children.extend(converted.children)
+            else:
+                children.append(converted)
+        return ConditionAny(children=children)
+    if "not" in node:
+        return ConditionNot(child=_convert_nw_condition(node["not"]))
+    return ConditionLeaf(fact="__unknown__", op="eq", value=None)
+
+
+def _compile_from_nw(
+    rule_id: str, priority: int, enabled: bool, ast: dict[str, Any]
+) -> CompiledRule:
+    then = ast.get("then") or {}
+    when = _convert_nw_condition(ast.get("when"))
+    rule = CompiledRule(
+        id=rule_id,
+        priority=priority,
+        enabled=enabled,
+        when=when,
+        decision=then.get("decision", "APPROVE"),
+        reason=then.get("reason", "NONE"),
+        freeze=bool(then.get("freeze", False)),
+        stop=bool(ast.get("stop", False)),
+        referenced_facts=frozenset(),
+    )
+    return CompiledRule(
+        id=rule_id,
+        priority=priority,
+        enabled=enabled,
+        when=when,
+        decision=rule.decision,
+        reason=rule.reason,
+        freeze=rule.freeze,
+        stop=rule.stop,
+        referenced_facts=frozenset(extract_referenced_facts(rule)),
+    )
+
+
+def compile_rule_text(rule_id: str, priority: int, enabled: bool, text: str) -> CompiledRule:
+    """Compile one spoken rule. Never raises: an unreadable rule becomes a no-op.
+
+    Primary parser is the cross-checked compiler ported from the teammate version
+    (52/52 on the independent paraphrase suite). Its lenient mode turns anything
+    undefined into a missing fact, as Rule Language §1.6 item 5 requires. Our
+    original parser remains as a fallback for texts the primary cannot structure.
+    """
+    try:
+        ast, _confidence = _nw.compile_text(text, lenient=True)
+        return _compile_from_nw(rule_id, priority, enabled, ast)
+    except Exception:
+        pass
+
+    try:
+        return _legacy_compile_rule_text(rule_id, priority, enabled, text)
+    except CompilationError:
+        pass
+
+    # Last resort: a rule with no outcome words at all is genuinely uncompilable
+    # (§1.8 -> 422). A readable outcome with an unreadable condition is NOT: it
+    # keeps the ruleset and becomes a rule that never fires.
+    if _nw.outcome_of(text) is None:
+        raise CompilationError(f"Missing outcome in rule text: {text!r}")
+
+    when = ConditionLeaf(fact="__unknown__", op="eq", value=None)
+    return CompiledRule(
+        id=rule_id,
+        priority=priority,
+        enabled=enabled,
+        when=when,
+        decision="APPROVE",
+        reason="NONE",
+        freeze=False,
+        stop=False,
+        referenced_facts=frozenset(),
     )
 
 

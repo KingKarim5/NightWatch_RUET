@@ -52,6 +52,8 @@ def test_http_errors_400_409_422_and_session_isolation():
                     },
                 },
             }
+            # A text with no outcome at all is genuinely uncompilable -> 422 takes
+            # seq 1's turn; a duplicate repeats the 422.
             r1 = await client.post("/decide", json=bad_start)
             assert r1.status_code == 422 and r1.json() == {"error": "COMPILATION_FAILED"}
             r1_dup = await client.post("/decide", json=bad_start)
