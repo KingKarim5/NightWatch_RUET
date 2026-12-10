@@ -1,0 +1,9 @@
+[project]
+name = "nightwatch"
+version = "1.0.0"
+description = "Night Watch: real-time fraud rule engine and ledger for Byte City Bank (RUET CSE Fest 2K27, Mission 01)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  nahiyan-version:
+    name: Nahiyan's version (deployed engine)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: "Nahiyan's version"
+    env:
+      NW_LLM: "0"   # deterministic run: never call the LLM fallback in CI
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Unit and scenario tests
+        run: pytest -q
+      - name: Night 0 replay, in-process (expects 40/40)
+        run: python tools/replay.py problem_set/Night_Watch_Night_0.json
+      - name: Night 0 replay over real HTTP
+        run: |
+          uvicorn nightwatch.server:app --port 8000 --workers 1 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done
+          python tools/replay.py problem_set/Night_Watch_Night_0.json --url http://127.0.0.1:8000
+
+  shafin-version:
+    name: Shafin's version (repository root)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Tests
+        run: pytest -q

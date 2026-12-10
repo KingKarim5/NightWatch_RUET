@@ -1,0 +1,4 @@
+# Store text with LF so the Dockerfile, Procfile and shell commands work on Linux hosts.
+* text=auto eol=lf
+*.pdf binary
+*.png binary

@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Secrets and local files
+.env
+*.log
+.DS_Store
+
+# Organizer material stays out of the public repo (the Night 0 JSON is kept: tests and replay use it)
+docs/
+problem_set/*.pdf

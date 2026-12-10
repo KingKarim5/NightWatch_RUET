@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: night-watch
+    runtime: docker
+    plan: starter          # free plans sleep after idle time; a sleeping instance misses the 8 s limit
+    healthCheckPath: /health
+    numInstances: 1        # in-memory state: exactly one instance
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
