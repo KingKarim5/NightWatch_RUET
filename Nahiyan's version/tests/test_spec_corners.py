@@ -312,7 +312,38 @@ def test_priority_ties_break_by_codepoint_and_stop(client):
             _, b = await n.post(n.transfer(1, 100))
             assert b["matched_rules"] == ["R-10", "R-9", "R-b"]      # 'R-1' < 'R-9'; R-a after the stop
             assert b["decision"] == "DECLINE"
-            assert b["reason_codes"] == ["MULE_ACTIVITY", "CARD_TESTING"]
+            assert b["reason_codes"] == ["CARD_TESTING"]              # reasons of DECLINE rules only
+    run(go())
+
+
+def test_reason_codes_come_only_from_rules_with_the_winning_decision(client):
+    """Organisers' clarification: strictest decision wins; reasons only from rules with that decision."""
+    T = "If the amount is 1 Taka or more, {o} and keep checking the rest."
+    rules = [
+        rule("R1", T.format(o="hold it as mule activity"), 1),
+        rule("R2", T.format(o="decline it with no fraud reason"), 2),
+        rule("R3", T.format(o="approve it as card testing"), 3),
+        rule("R4", T.format(o="decline it as an account takeover"), 4),
+        rule("R5", T.format(o="hold it as a social engineering scam"), 5),
+        rule("R6", T.format(o="decline it as an account takeover"), 6),
+    ]
+
+    async def go():
+        async with client:
+            n = Night(client, rules)
+            await n.start()
+            _, b = await n.post(n.transfer(1, 100))
+            assert b["decision"] == "DECLINE"
+            assert b["matched_rules"] == ["R1", "R2", "R3", "R4", "R5", "R6"]
+            assert b["reason_codes"] == ["ACCOUNT_TAKEOVER"]      # NONE dropped, repeat listed once
+            n2 = Night(client, rules[:3])
+            await n2.start()
+            _, b = await n2.post(n2.transfer(1, 100))
+            assert (b["decision"], b["reason_codes"]) == ("DECLINE", ["NONE"])   # winner says no fraud reason
+            n3 = Night(client, [rules[0], rules[2], rules[4]])
+            await n3.start()
+            _, b = await n3.post(n3.transfer(1, 100))
+            assert (b["decision"], b["reason_codes"]) == ("HOLD", ["MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM"])
     run(go())
 
 

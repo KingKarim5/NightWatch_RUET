@@ -93,8 +93,8 @@ etworking → Generate Domain (gives the public HTTPS URL to submit).
 
 | Env | Default | Meaning |
 |---|---|---|
-| `NW_COMBINE` | `severity` | Several matched rules: the strictest decision wins (DECLINE > HOLD > APPROVE). `first` = first matched rule decides. |
-| `NW_REASON_DEDUPE` | `1` | Reason codes of matched rules, in evaluation order, `NONE` dropped, duplicates removed. |
+| `NW_COMBINE` | `severity` | Several matched rules: the strictest decision wins (DECLINE > HOLD > APPROVE), as the organisers confirmed. `first` = first matched rule decides. |
+| `NW_REASON_DEDUPE` | `1` | Reason codes come only from the matched rules whose decision is the winning one (organisers' clarification), in evaluation order, `NONE` dropped, duplicates removed. |
 | `NW_LLM` | `1` | `0` disables the LLM fallback entirely. |
 
 Rule studio: `POST /compile {"text": "..."}` shows how a spoken rule compiles (confidence, facts read, rendering). Not used by the grader.
@@ -124,8 +124,9 @@ Nahiyan's version/      (this folder: everything needed to run, test and deploy)
 
 ## The two versions
 
-Shafin's FastAPI version lives at the repository root (`app/`, `tests/`, its own README and Dockerfile)
-and is unchanged. Both pass Night 0 (40/40). Before the push, the two were run side by side (same events,
+Shafin's FastAPI version lives at the repository root (`app/`, `tests/`, its own README and Dockerfile).
+Its latest push (10 Dec, 9 PM) uses an earlier copy of this folder's rule parser; the current comparison is in
+[WORKING.md](WORKING.md) §5c. Both pass Night 0 (40/40). Before the push, the two were run side by side (same events,
 every graded field compared). On 9,852 fuzzed deliveries they gave identical answers, except duplicates
 with a changed `received_at` (this version replays the first answer; the root version answers 409).
 On rule wordings, this compiler read 52 of 52 paraphrases in our suite, against 32 of 52, and never

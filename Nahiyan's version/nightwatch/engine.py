@@ -257,8 +257,12 @@ class Session:
                 decision = matched[0]["then"]["decision"]
             else:  # the strictest matched outcome wins (DECLINE > HOLD > APPROVE)
                 decision = max((m["then"]["decision"] for m in matched), key=lambda d: SEVERITY[d])
+            # Organisers' clarification: reasons come only from the matched rules whose
+            # decision is the winning one, in evaluation order.
             reasons: list[str] = []
             for m in matched:
+                if m["then"]["decision"] != decision:
+                    continue
                 rc = m["then"].get("reason", "NONE")
                 if rc != "NONE" and (rc not in reasons or not REASON_DEDUPE):
                     reasons.append(rc)

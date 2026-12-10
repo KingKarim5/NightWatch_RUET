@@ -17,7 +17,7 @@ a self-contained project; paths below are relative to that folder. Shafin's Fast
 |---|---|
 | Service (`/health`, `/decide`) | Done, single process, in-memory state |
 | Night 0 replay | **40/40 checks** in-process and over real HTTP |
-| Test suite | **265 passing** (`pytest -q`): 129 blind rule wordings, 57 spec corner cases; CI runs the tests and the Night 0 replay on every push |
+| Test suite | **266 passing** (`pytest -q`): 129 blind rule wordings, 58 spec corner cases; CI runs the tests and the Night 0 replay on every push |
 | Load | 6 concurrent nights × 30-request rush: no errors. Higher local loads are limited by the Windows test machine, not the engine (0 timeouts, 0 exceptions in logs) |
 | LLM fallback | Built, unit-tested with a stub, **not tested live** (no API key on the dev machine). Waits at most `NW_LLM_WAIT` (2.5 s) and never changes a ruleset mid-night |
 | GitHub repo | Pushed to `main` as one commit on top of Shafin's history: his version unchanged at the root, this one in `Nahiyan's version/` |
@@ -71,11 +71,11 @@ Audited against both PDFs, section by section. "Test" names the test that proves
 
 | Question | Our choice | Why | Switch |
 |---|---|---|---|
-| Several rules match: which decision? | Strictest (DECLINE > HOLD > APPROVE) | PS §10.2 step 6 says "**any** matched DECLINE rule", which implies outcomes are combined, not first-wins | `NW_COMBINE=first` |
-| reason_codes with several matches | Matched rules' reasons in evaluation order, NONE dropped, de-duplicated; `["NONE"]` if empty | "Order matters", "`["NONE"]` when nothing to report" | `NW_REASON_DEDUPE=0` |
+| Several rules match: which decision? | Strictest (DECLINE > HOLD > APPROVE) | **Confirmed by the organisers** (10 Dec) | `NW_COMBINE=first` |
+| reason_codes with several matches | Reasons **only of the matched rules whose decision won** (organisers' clarification, 10 Dec), in evaluation order, NONE dropped, de-duplicated; `["NONE"]` if empty | Clarification; "Order matters", "`["NONE"]` when nothing to report". Dropping NONE and repeats is still our reading | `NW_REASON_DEDUPE=0` |
 | Facts after a stop rule | Facts of **every** enabled rule are reported | "every feature … that an enabled rule of the live ruleset reads" | — |
 | Several holes in one burst | All waiting counts from the first event behind the hole; holes are given up together | Keeps every request within one gap timeout; the spec's stagger ≤ 100 ms makes this safe | — |
-| Duplicate payload comparison | Whole body except `received_at` | `received_at` is network time and "has no order" | — |
+| Duplicate payload comparison | Whole body except `received_at` | **Confirmed by the organisers** (10 Dec): same session_id, seq and payload, received_at may differ | — |
 | `received_at` earlier than `ts` | 400 INVALID_FIELD | "Never earlier than ts", so a valid event never has it | — |
 
 ## 5. Architecture in one minute (also the video script)
@@ -110,6 +110,23 @@ reasons in order, NONE dropped, duplicates removed) was chosen independently by 
 Open risk, by design: if the grader ever tests PAYLOAD_MISMATCH by changing **only** `received_at`, ours
 answers with the replay instead. We judged a re-stamped duplicate (idempotency, 9 marks) far more likely,
 because §7.2 says `received_at` is network noise that no rule or step uses.
+
+## 5c. Shafin's second push (10 Dec, 8:57 PM and 9:06 PM) vs this version
+
+Commits `1805c53` and `b3f02be` touch only the repository root (not this folder). His engine now uses a copy of
+this folder's parser **as pushed at 851bdb2** (`app/nw/nlrules.py` is byte-identical to that version, so it lacks entry #7's fixes)
+and adopts our `received_at` and gap-timer choices. His README tells Railway to deploy the root.
+
+| Check | This version | Root version (b3f02be) |
+|---|---|---|
+| Own tests | 266 pass | 514 pass |
+| Night 0 | 40/40 | 40/40 |
+| Organisers' reason_codes rule | Followed: winning decision's rules only | **Not followed**: reasons of every matched rule |
+| 120 fuzzed nights, 5,454 deliveries | Same answers on all graded fields except 3; all 3 are the reason_codes rule above | |
+| 129 blind rule wordings (entry #7) | 129/129 | **112/129**; 5 are silent wrong readings: balance read as amount, card id read as entry mode, `f.out_sum_30m` for `f.out_sum_30m_inc`, `f.payers_60m` for `f.senders_to_cp_60m`, a wrong geo condition; the rest become unknown (never match) |
+| Load, 6 nights | no problems, p50 0.85 s | no problems, p50 1.54 s |
+
+**Decision for the team:** deploy one of the two. This version follows the organisers' clarification and reads every tested wording; the root version would need both fixes (reason filter in `app/engine.py`, and `app/nw/` refreshed from this folder) before 10 PM.
 
 ## 6. How to continue
 
@@ -175,6 +192,12 @@ New tests: `tests/test_parser_blind.py` (129), `tests/test_spec_corners.py` (57:
 **Left:** deploy (Root Directory `Nahiyan's version`), replay against the live URL, restart the service, video, form before 10 PM.
 
 ---
+
+### #8: audit Shafin's second push + organisers' clarifications (10 Dec 2026)
+**Asked:** audit the repo after Shafin's new push; apply the organisers' clarifications (strictest decision wins; reason_codes only from matched rules with the winning decision; duplicates may differ only in received_at).
+**Done:** `engine.py`: reason_codes now come only from matched rules whose decision is the winning one. The other two clarifications already matched our behaviour. Tests updated plus one new test (266 pass); Night 0 40/40. Audited Shafin's push: his 514 tests pass, Night 0 40/40. Differential fuzz: 3 of 5,454 deliveries differ, all from the reason rule. Blind wordings: his parser reads 112/129. Details in §5c. Rebased this folder's local commits on top of his push (no overlapping files).
+**Found:** the root version breaks the reason_codes clarification, and its parser is the copy from before entry #7. Its README tells Railway to deploy the root version, which contradicts the earlier plan (Root Directory `Nahiyan's version`).
+**Left:** the team picks which version is deployed; push; deploy; replay against the live URL; restart; video; form before 10 PM.
 
 ### Template for the next entry
 ```

@@ -252,7 +252,7 @@ def test_combination_severity_and_reasons(client):
             _, d = await n.post(n.transfer(1, 2000))
             assert d["matched_rules"] == ["A", "B"]                  # priority tie -> id order
             assert d["decision"] == "DECLINE"
-            assert d["reason_codes"] == ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY"]
+            assert d["reason_codes"] == ["MULE_ACTIVITY"]            # only the winning DECLINE rule's reason
             assert d["facts"] == {}                                    # event.* not echoed, disabled rule ignored
     run(go())
 
